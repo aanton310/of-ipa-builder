@@ -5,13 +5,15 @@ struct OFWrapperApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .ignoresSafeArea(.container, edges: .bottom)
         }
     }
 }
 
 struct ContentView: View {
+    private let homeURL = URL(string: "https://onlyfans.com")!
+
     var body: some View {
-        WebView(url: URL(string: "https://onlyfans.com")!)
+        WebView(url: homeURL)
+            .ignoresSafeArea(.container, edges: .bottom)
     }
 }

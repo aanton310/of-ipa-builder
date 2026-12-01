@@ -5,6 +5,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
@@ -13,8 +17,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Show Xcode version
+        run: xcodebuild -version
+
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
 
       - name: Generate Xcode Project
         run: xcodegen generate
@@ -26,6 +36,7 @@ jobs:
             -scheme OFClient \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -34,8 +45,9 @@ jobs:
 
       - name: Package IPA
         run: |
+          rm -rf Payload OFClient-unsigned.ipa
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/OFClient.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/OFClient.app Payload/
           zip -r OFClient-unsigned.ipa Payload
 
       - name: Upload IPA Artifact
@@ -43,3 +55,4 @@ jobs:
         with:
           name: OFClient-unsigned-ipa
           path: OFClient-unsigned.ipa
+          if-no-files-found: error
