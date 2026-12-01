@@ -43,6 +43,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Verify App Bundle
+        run: |
+          ls -la build/Build/Products/Release-iphoneos/OFClient.app
+          plutil -p build/Build/Products/Release-iphoneos/OFClient.app/Info.plist
+
       - name: Package IPA
         run: |
           rm -rf Payload OFClient-unsigned.ipa

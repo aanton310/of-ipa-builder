@@ -13,7 +13,11 @@ struct ContentView: View {
     private let homeURL = URL(string: "https://onlyfans.com")!
 
     var body: some View {
-        WebView(url: homeURL)
-            .ignoresSafeArea(.container, edges: .bottom)
+        ZStack {
+            Color(.systemBackground)
+                .ignoresSafeArea()
+            WebView(url: homeURL)
+                .ignoresSafeArea(.container, edges: .bottom)
+        }
     }
 }
