@@ -28,12 +28,16 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Protege el acceso a tu cuenta con Face ID.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Permite seleccionar fotos o videos para subir.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
