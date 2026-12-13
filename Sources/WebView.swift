@@ -47,6 +47,7 @@ struct WebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        webView.scrollView.alwaysBounceVertical = true
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
@@ -387,6 +388,11 @@ struct WebView: UIViewRepresentable {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Task { @MainActor in
                 model?.reload()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak sender] in
+                if let sender, sender.isRefreshing {
+                    sender.endRefreshing()
+                }
             }
         }
 

@@ -34,7 +34,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             WebView(model: model, downloadManager: downloadManager)
-                .ignoresSafeArea()
+                .ignoresSafeArea(.container, edges: .bottom)
 
             if model.isLoading {
                 VStack(spacing: 0) {
@@ -44,9 +44,11 @@ struct ContentView: View {
                         .scaleEffect(x: 1, y: 0.7, anchor: .top)
                     Spacer()
                 }
+                .allowsHitTesting(false)
             }
 
             topOverlayBanners
+                .allowsHitTesting(hasVisibleTopBanner)
 
             if let errorMessage = model.loadErrorMessage {
                 errorOverlay(message: errorMessage)
@@ -119,6 +121,13 @@ struct ContentView: View {
                 break
             }
         }
+    }
+
+    private var hasVisibleTopBanner: Bool {
+        downloadManager.isDownloading
+            || downloadManager.statusBanner != nil
+            || model.clipboardLinkOfferAvailable
+            || model.clipboardNoticeMessage != nil
     }
 
     private var topOverlayBanners: some View {
@@ -217,8 +226,9 @@ struct ContentView: View {
                     .environment(\.colorScheme, .dark)
             }
 
-            Spacer()
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
         .padding(.top, 10)
     }
