@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Abrir en OFClient",
+  "description": "Muestra un banner en Safari para abrir páginas de OnlyFans y cualquier enlace directamente en OFClient.",
+  "version": "1.0",
+  "icons": {
+    "48": "images/icon-48.png",
+    "96": "images/icon-96.png",
+    "128": "images/icon-128.png",
+    "256": "images/icon-256.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://onlyfans.com/*",
+        "*://*.onlyfans.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Abrir en OFClient",
+    "default_icon": {
+      "48": "images/icon-48.png",
+      "96": "images/icon-96.png",
+      "128": "images/icon-128.png"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://onlyfans.com/*",
+    "*://*.onlyfans.com/*"
+  ]
+}

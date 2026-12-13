@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="logo">OF</div>
+      <div>
+        <h1>OFClient</h1>
+        <p id="current-url" class="url">Cargando enlace actual…</p>
+      </div>
+    </div>
+
+    <button id="open-btn" class="primary-btn" type="button">
+      Abrir esta web en OFClient
+    </button>
+
+    <label class="toggle-row">
+      <span>Abrir OnlyFans automáticamente</span>
+      <input id="auto-redirect" type="checkbox">
+    </label>
+
+    <p class="hint">
+      Al activar esta opción, cualquier página de OnlyFans abierta en Safari te dará o ejecutará la apertura directa en OFClient.
+    </p>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

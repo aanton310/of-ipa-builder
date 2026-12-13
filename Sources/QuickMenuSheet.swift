@@ -114,9 +114,9 @@ struct QuickMenuSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Cómo abrir cualquier enlace directo en esta app:")
+                        Text("Cómo abrir enlaces desde Chrome, Safari u otras apps:")
                             .font(.caption.weight(.semibold))
-                        Text("1. Usa enlaces con esquema onlyfans://usuario o ofclient://URL.\n2. En la app Atajos (Shortcuts) de tu iPhone crea un atajo rápido de 'Hoja de Compartir' -> 'Abrir URL: ofclient://[Entrada del atajo]' para abrir enlaces desde Safari, WhatsApp, Instagram o X en un toque.")
+                        Text("1. En Safari: activa la extensión 'Abrir en OFClient' en Ajustes → Apps → Safari → Extensiones. Al abrir onlyfans.com verás el aviso 'Abrir en OFClient' (o activa la apertura automática en el icono de extensión).\n2. En Chrome, Safari o cualquier app: toca Compartir → 'Abrir en OFClient'.\n3. Si copias un enlace, al abrir la app verás arriba el botón 'Abrir aquí'.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

@@ -48,11 +48,26 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify App Bundle & Embedded Frameworks
+      - name: Verify App Bundle, PlugIns & Embedded Frameworks
         run: |
           APP_DIR="build/Build/Products/Release-iphoneos/OFClient.app"
           ls -la "$APP_DIR"
           ls -la "$APP_DIR/Frameworks" || true
+          ls -la "$APP_DIR/PlugIns" || true
+          for appex in OFClientSafariExtension.appex OFClientShareExtension.appex; do
+            if [ ! -d "$APP_DIR/PlugIns/$appex" ]; then
+              echo "ERROR: Missing app extension $appex"
+              exit 1
+            fi
+          done
+          if [ ! -f "$APP_DIR/PlugIns/OFClientSafariExtension.appex/manifest.json" ]; then
+            echo "ERROR: Missing manifest.json at root of OFClientSafariExtension.appex"
+            exit 1
+          fi
+          if [ ! -f "$APP_DIR/PlugIns/OFClientSafariExtension.appex/images/icon-128.png" ]; then
+            echo "ERROR: Missing images/icon-128.png inside OFClientSafariExtension.appex"
+            exit 1
+          fi
           for fw in $(otool -L "$APP_DIR/OFClient" | awk '/@rpath\//{print $1}' | sed 's|@rpath/||; s|/.*||' | sort -u); do
             if [ ! -d "$APP_DIR/Frameworks/$fw" ]; then
               echo "ERROR: Missing embedded framework $fw"
@@ -60,6 +75,8 @@ jobs:
             fi
           done
           plutil -p "$APP_DIR/Info.plist"
+          plutil -p "$APP_DIR/PlugIns/OFClientSafariExtension.appex/Info.plist"
+          plutil -p "$APP_DIR/PlugIns/OFClientShareExtension.appex/Info.plist"
 
       - name: Package IPA
         run: |
