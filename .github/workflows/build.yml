@@ -48,10 +48,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify App Bundle
+      - name: Verify App Bundle & Embedded Frameworks
         run: |
-          ls -la build/Build/Products/Release-iphoneos/OFClient.app
-          plutil -p build/Build/Products/Release-iphoneos/OFClient.app/Info.plist
+          APP_DIR="build/Build/Products/Release-iphoneos/OFClient.app"
+          ls -la "$APP_DIR"
+          ls -la "$APP_DIR/Frameworks" || true
+          for fw in $(otool -L "$APP_DIR/OFClient" | awk '/@rpath\//{print $1}' | sed 's|@rpath/||; s|/.*||' | sort -u); do
+            if [ ! -d "$APP_DIR/Frameworks/$fw" ]; then
+              echo "ERROR: Missing embedded framework $fw"
+              exit 1
+            fi
+          done
+          plutil -p "$APP_DIR/Info.plist"
 
       - name: Package IPA
         run: |

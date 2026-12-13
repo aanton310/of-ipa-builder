@@ -3,6 +3,7 @@ import UIKit
 
 struct QuickMenuSheet: View {
     @ObservedObject var model: WebViewModel
+    @ObservedObject var downloadManager: MediaDownloadManager
     @ObservedObject var lockManager: BiometricAuthManager
 
     @Binding var biometricLockEnabled: Bool
@@ -45,6 +46,83 @@ struct QuickMenuSheet: View {
                     .padding(.vertical, 4)
                 } header: {
                     Text("Navegación rápida")
+                }
+
+                Section {
+                    if let videoURL = model.detectedVideoURL {
+                        Button {
+                            downloadManager.download(
+                                url: videoURL,
+                                kind: .video,
+                                cookieStore: model.webView?.configuration.websiteDataStore.httpCookieStore,
+                                refererURL: model.currentURL
+                            )
+                            dismiss()
+                        } label: {
+                            Label("Descargar video detectado", systemImage: "film.fill")
+                                .foregroundStyle(brandBlue)
+                        }
+                    }
+
+                    if let firstImg = model.detectedImageURLs.first {
+                        Button {
+                            downloadManager.download(
+                                url: firstImg,
+                                kind: .image,
+                                cookieStore: model.webView?.configuration.websiteDataStore.httpCookieStore,
+                                refererURL: model.currentURL
+                            )
+                            dismiss()
+                        } label: {
+                            Label("Descargar foto principal", systemImage: "photo.fill")
+                        }
+                    }
+
+                    if model.detectedImageURLs.count > 1 {
+                        Button {
+                            downloadManager.downloadMultipleImages(
+                                urls: model.detectedImageURLs,
+                                cookieStore: model.webView?.configuration.websiteDataStore.httpCookieStore,
+                                refererURL: model.currentURL
+                            )
+                            dismiss()
+                        } label: {
+                            Label("Descargar \(model.detectedImageURLs.count) fotos visibles", systemImage: "square.stack.3d.down.right.fill")
+                        }
+                    }
+
+                    if model.detectedVideoURL == nil && model.detectedImageURLs.isEmpty {
+                        Button {
+                            model.scanVisibleMedia()
+                            statusBanner = "Escaneando fotos y videos en pantalla..."
+                        } label: {
+                            Label("Escanear fotos y videos en pantalla", systemImage: "viewfinder")
+                        }
+                    }
+                } header: {
+                    Text("Descargar Fotos y Videos")
+                } footer: {
+                    Text("Las fotos y videos se guardan en tu Carrete (app Fotos) y en Archivos > OFClient.")
+                }
+
+                Section {
+                    Button {
+                        model.openClipboardOnlyFansURL()
+                        dismiss()
+                    } label: {
+                        Label("Abrir enlace copiado de OnlyFans", systemImage: "link.badge.plus")
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Cómo abrir cualquier enlace directo en esta app:")
+                            .font(.caption.weight(.semibold))
+                        Text("1. Usa enlaces con esquema onlyfans://usuario o ofclient://URL.\n2. En la app Atajos (Shortcuts) de tu iPhone crea un atajo rápido de 'Hoja de Compartir' -> 'Abrir URL: ofclient://[Entrada del atajo]' para abrir enlaces desde Safari, WhatsApp, Instagram o X en un toque.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Abrir enlaces desde iPhone")
                 }
 
                 Section("Accesos directos") {

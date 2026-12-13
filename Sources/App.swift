@@ -11,6 +11,7 @@ struct OFWrapperApp: App {
 
 struct ContentView: View {
     @StateObject private var model = WebViewModel()
+    @StateObject private var downloadManager = MediaDownloadManager()
     @StateObject private var lockManager = BiometricAuthManager()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -32,7 +33,7 @@ struct ContentView: View {
             model.backgroundColor
                 .ignoresSafeArea()
 
-            WebView(model: model)
+            WebView(model: model, downloadManager: downloadManager)
                 .ignoresSafeArea()
 
             if model.isLoading {
@@ -45,12 +46,14 @@ struct ContentView: View {
                 }
             }
 
+            topOverlayBanners
+
             if let errorMessage = model.loadErrorMessage {
                 errorOverlay(message: errorMessage)
             }
 
             GeometryReader { geo in
-                floatingMenuPill(in: geo)
+                floatingControls(in: geo)
             }
 
             if shouldShowPrivacyShield {
@@ -67,9 +70,13 @@ struct ContentView: View {
         }
         .preferredColorScheme(model.isDarkTheme ? .dark : .light)
         .statusBarHidden(hideStatusBar)
+        .onOpenURL { url in
+            model.openIncomingURL(url)
+        }
         .sheet(isPresented: $showQuickMenu) {
             QuickMenuSheet(
                 model: model,
+                downloadManager: downloadManager,
                 lockManager: lockManager,
                 biometricLockEnabled: $biometricLockEnabled,
                 privacyBlurEnabled: $privacyBlurEnabled,
@@ -91,6 +98,7 @@ struct ContentView: View {
                 lockManager.lock()
                 lockManager.authenticate(reason: "Desbloquear OFClient")
             }
+            model.checkClipboardForURLPattern()
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {
@@ -106,10 +114,113 @@ struct ContentView: View {
                         lockManager.authenticate(reason: "Desbloquear OFClient")
                     }
                 }
+                model.checkClipboardForURLPattern()
             default:
                 break
             }
         }
+    }
+
+    private var topOverlayBanners: some View {
+        VStack(spacing: 8) {
+            if downloadManager.isDownloading {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(.white)
+                        Text(
+                            downloadManager.isConverting
+                            ? "Convirtiendo a MP4: \(downloadManager.activeFileName ?? "")"
+                            : (downloadManager.activeFileName ?? "Descargando medio...")
+                        )
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if !downloadManager.isConverting {
+                            Text("\(Int(downloadManager.progress * 100))%")
+                                .font(.caption2.monospacedDigit())
+                                .opacity(0.85)
+                        }
+                    }
+                    if !downloadManager.isConverting {
+                        ProgressView(value: downloadManager.progress)
+                            .progressViewStyle(.linear)
+                            .tint(brandBlue)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .environment(\.colorScheme, .dark)
+                .shadow(radius: 6)
+            } else if let banner = downloadManager.statusBanner {
+                HStack(spacing: 10) {
+                    Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(banner.isError ? .yellow : .green)
+                    Text(banner.message)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(2)
+                    if let fileURL = banner.savedFileURL {
+                        Button("Compartir") {
+                            downloadManager.presentShareSheet(for: fileURL)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(brandBlue)
+                    }
+                    Button {
+                        downloadManager.dismissBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .environment(\.colorScheme, .dark)
+                .shadow(radius: 6)
+            } else if model.clipboardLinkOfferAvailable {
+                HStack(spacing: 10) {
+                    Image(systemName: "link.badge.plus")
+                        .foregroundStyle(brandBlue)
+                    Text("Enlace copiado detectado")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Abrir aquí") {
+                        model.openClipboardOnlyFansURL()
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(brandBlue)
+                    Button {
+                        model.dismissClipboardOffer()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.ultraThinMaterial, in: Capsule())
+                .environment(\.colorScheme, .dark)
+                .shadow(radius: 6)
+            } else if let notice = model.clipboardNoticeMessage {
+                Text(notice)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .environment(\.colorScheme, .dark)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
     }
 
     private var shouldShowPrivacyShield: Bool {
@@ -155,48 +266,102 @@ struct ContentView: View {
         .padding(24)
     }
 
-    private func floatingMenuPill(in geo: GeometryProxy) -> some View {
+    private func floatingControls(in geo: GeometryProxy) -> some View {
         let minY = geo.safeAreaInsets.top + 36
         let maxY = max(minY + 40, geo.size.height - geo.safeAreaInsets.bottom - 44)
         let clampedRatio = min(max(floatingButtonYRatio, 0.08), 0.92)
         let baseY = minY + (maxY - minY) * clampedRatio
         let baseX: CGFloat = floatingButtonOnLeft ? 24 : geo.size.width - 24
 
-        return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            showQuickMenu = true
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-                )
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        }
-        .opacity(dragOffset == .zero ? 0.52 : 0.95)
-        .position(
-            x: min(max(24, baseX + dragOffset.width), geo.size.width - 24),
-            y: min(max(minY, baseY + dragOffset.height), maxY)
-        )
-        .gesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { value in
-                    dragOffset = value.translation
-                }
-                .onEnded { value in
-                    let finalX = baseX + value.translation.width
-                    let finalY = min(max(minY, baseY + value.translation.height), maxY)
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        floatingButtonOnLeft = finalX < geo.size.width / 2
-                        floatingButtonYRatio = Double((finalY - minY) / max(maxY - minY, 1))
-                        dragOffset = .zero
+        return ZStack(alignment: .bottom) {
+            if model.detectedVideoURL != nil || !model.detectedImageURLs.isEmpty {
+                HStack(spacing: 8) {
+                    if let videoURL = model.detectedVideoURL {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            downloadManager.download(
+                                url: videoURL,
+                                kind: .video,
+                                cookieStore: model.webView?.configuration.websiteDataStore.httpCookieStore,
+                                refererURL: model.currentURL
+                            )
+                        } label: {
+                            Label("Descargar Video", systemImage: "arrow.down.circle.fill")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(brandBlue, in: Capsule())
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+                        }
+                    }
+
+                    if let firstImage = model.detectedImageURLs.first {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            downloadManager.download(
+                                url: firstImage,
+                                kind: .image,
+                                cookieStore: model.webView?.configuration.websiteDataStore.httpCookieStore,
+                                refererURL: model.currentURL
+                            )
+                        } label: {
+                            Label(
+                                model.detectedImageURLs.count > 1 ? "Foto (+\(model.detectedImageURLs.count - 1))" : "Descargar Foto",
+                                systemImage: "photo.badge.arrow.down.fill"
+                            )
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .foregroundStyle(.white)
+                            .environment(\.colorScheme, .dark)
+                            .overlay(Capsule().strokeBorder(brandBlue.opacity(0.6), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+                        }
                     }
                 }
-        )
-        .accessibilityLabel("Menú rápido de OFClient")
+                .padding(.bottom, max(geo.safeAreaInsets.bottom + 12, 22))
+            }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                model.scanVisibleMedia()
+                showQuickMenu = true
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 36, height: 36)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+            }
+            .opacity(dragOffset == .zero ? 0.58 : 0.95)
+            .position(
+                x: min(max(24, baseX + dragOffset.width), geo.size.width - 24),
+                y: min(max(minY, baseY + dragOffset.height), maxY)
+            )
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        dragOffset = value.translation
+                    }
+                    .onEnded { value in
+                        let finalX = baseX + value.translation.width
+                        let finalY = min(max(minY, baseY + value.translation.height), maxY)
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            floatingButtonOnLeft = finalX < geo.size.width / 2
+                            floatingButtonYRatio = Double((finalY - minY) / max(maxY - minY, 1))
+                            dragOffset = .zero
+                        }
+                    }
+            )
+            .accessibilityLabel("Menú rápido de OFClient")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

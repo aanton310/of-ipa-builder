@@ -4,6 +4,7 @@ import WebKit
 
 struct WebView: UIViewRepresentable {
     @ObservedObject var model: WebViewModel
+    @ObservedObject var downloadManager: MediaDownloadManager
 
     func makeUIView(context: Context) -> WKWebView {
         let userContentController = WKUserContentController()
@@ -11,9 +12,20 @@ struct WebView: UIViewRepresentable {
             WeakScriptMessageHandler(delegate: context.coordinator),
             name: "themeColor"
         )
+        userContentController.add(
+            WeakScriptMessageHandler(delegate: context.coordinator),
+            name: "mediaDetected"
+        )
         userContentController.addUserScript(
             WKUserScript(
-                source: Self.themeAndViewportScript,
+                source: Self.networkHookScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            )
+        )
+        userContentController.addUserScript(
+            WKUserScript(
+                source: Self.themeAndMediaScript,
                 injectionTime: .atDocumentEnd,
                 forMainFrameOnly: true
             )
@@ -48,22 +60,82 @@ struct WebView: UIViewRepresentable {
         )
         webView.scrollView.refreshControl = refreshControl
 
-        context.coordinator.bind(webView: webView, model: model)
+        context.coordinator.bind(webView: webView, model: model, downloadManager: downloadManager)
         DispatchQueue.main.async {
             model.webView = webView
         }
 
-        webView.load(URLRequest(url: WebViewModel.homeURL))
+        let initialURL = model.pendingLaunchURL ?? WebViewModel.homeURL
+        model.pendingLaunchURL = nil
+
+        // Purge stale HTTP/disk/ServiceWorker caches without touching session cookies or localStorage.
+        let cacheTypes: Set<String> = [
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeServiceWorkerRegistrations
+        ]
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: .distantPast) {
+            let request = URLRequest(
+                url: initialURL,
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                timeoutInterval: 30
+            )
+            webView.load(request)
+        }
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model)
+        Coordinator(model: model, downloadManager: downloadManager)
     }
 
-    private static let themeAndViewportScript = """
+    // Intercepts HLS (.m3u8) and direct MP4 network URLs before the web player turns them into blob: URLs.
+    private static let networkHookScript = """
+    (function() {
+        if (window.__ofNetHooked) return;
+        window.__ofNetHooked = true;
+        window.__ofLastNetworkVideo = window.__ofLastNetworkVideo || null;
+
+        function maybeCaptureMediaURL(raw) {
+            if (!raw || typeof raw !== 'string') return;
+            if (raw.indexOf('blob:') === 0 || raw.indexOf('data:') === 0) return;
+            var lower = raw.toLowerCase();
+            if (lower.indexOf('.m3u8') !== -1 || lower.indexOf('.mp4') !== -1 || lower.indexOf('videoplayback') !== -1) {
+                try {
+                    var resolved = new URL(raw, window.location.href).href;
+                    window.__ofLastNetworkVideo = resolved;
+                    if (window.__ofScanMedia) window.__ofScanMedia();
+                } catch (e) {}
+            }
+        }
+
+        if (window.fetch) {
+            var origFetch = window.fetch;
+            window.fetch = function(input) {
+                try {
+                    var u = typeof input === 'string' ? input : (input && input.url);
+                    maybeCaptureMediaURL(u);
+                } catch (e) {}
+                return origFetch.apply(this, arguments);
+            };
+        }
+
+        if (window.XMLHttpRequest && XMLHttpRequest.prototype.open) {
+            var origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+                try {
+                    maybeCaptureMediaURL(url);
+                } catch (e) {}
+                return origOpen.apply(this, arguments);
+            };
+        }
+    })();
+    """
+
+    private static let themeAndMediaScript = """
     (function() {
         function ensureViewport() {
             var meta = document.querySelector('meta[name="viewport"]');
@@ -90,22 +162,149 @@ struct WebView: UIViewRepresentable {
             }
         }
 
+        function resolveURL(raw) {
+            if (!raw || raw.indexOf('blob:') === 0 || raw.indexOf('data:') === 0) {
+                return null;
+            }
+            try {
+                return new URL(raw, window.location.href).href;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function findBestVideoURL() {
+            var videos = document.querySelectorAll('video');
+            var playing = null;
+            var visibleBest = null;
+            var bestArea = 0;
+
+            for (var i = 0; i < videos.length; i++) {
+                var v = videos[i];
+                var candidates = [v.currentSrc, v.getAttribute('src')];
+                var sources = v.querySelectorAll('source');
+                for (var s = 0; s < sources.length; s++) {
+                    candidates.push(sources[s].getAttribute('src'));
+                }
+                var resolved = null;
+                for (var c = 0; c < candidates.length; c++) {
+                    resolved = resolveURL(candidates[c]);
+                    if (resolved) break;
+                }
+                if (!resolved) continue;
+
+                var r = v.getBoundingClientRect();
+                var inView = r.width > 40 && r.height > 40 && r.bottom > 0 && r.top < window.innerHeight;
+                if (!v.paused && !v.ended) {
+                    playing = resolved;
+                    break;
+                }
+                if (inView && (r.width * r.height) > bestArea) {
+                    bestArea = r.width * r.height;
+                    visibleBest = resolved;
+                } else if (!visibleBest) {
+                    visibleBest = resolved;
+                }
+            }
+
+            return playing || visibleBest || (videos.length > 0 ? window.__ofLastNetworkVideo : null);
+        }
+
+        function isMediaImage(img) {
+            var src = img.currentSrc || img.getAttribute('src') || '';
+            var lower = src.toLowerCase();
+            if (!lower || lower.indexOf('data:') === 0 || lower.indexOf('blob:') === 0 || lower.indexOf('.svg') !== -1) {
+                return false;
+            }
+            if (lower.indexOf('/thumbs/') !== -1 && (img.className || '').toLowerCase().indexOf('avatar') !== -1) {
+                return false;
+            }
+            var cls = (img.className || '').toString().toLowerCase();
+            if (cls.indexOf('avatar') !== -1 || cls.indexOf('emoji') !== -1 || cls.indexOf('icon') !== -1) {
+                return false;
+            }
+            var rect = img.getBoundingClientRect();
+            var natW = img.naturalWidth || 0;
+            var natH = img.naturalHeight || 0;
+            if ((natW > 0 && natW < 180) && (natH > 0 && natH < 180)) {
+                return false;
+            }
+            return rect.width >= 120 && rect.height >= 120 && rect.bottom > 0 && rect.top < window.innerHeight;
+        }
+
+        function findVisibleImages() {
+            var prioritySelectors = [
+                '.pswp__item[aria-hidden="false"] img.pswp__img',
+                '.pswp--open img.pswp__img',
+                '.swiper-slide-active img',
+                '.b-post img',
+                'img'
+            ];
+            var found = [];
+            var seen = {};
+            for (var p = 0; p < prioritySelectors.length; p++) {
+                var nodes = document.querySelectorAll(prioritySelectors[p]);
+                for (var i = 0; i < nodes.length; i++) {
+                    var img = nodes[i];
+                    if (!isMediaImage(img)) continue;
+                    var u = resolveURL(img.currentSrc || img.getAttribute('src'));
+                    if (u && !seen[u]) {
+                        seen[u] = true;
+                        found.push(u);
+                    }
+                    if (found.length >= 12) return found;
+                }
+                if (p < 2 && found.length > 0) return found;
+            }
+            return found;
+        }
+
+        var lastPayload = '';
+        function scanMedia() {
+            if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.mediaDetected) {
+                return;
+            }
+            var videoUrl = findBestVideoURL();
+            var imageUrls = findVisibleImages();
+            var payload = JSON.stringify({ video: videoUrl || '', images: imageUrls });
+            if (payload === lastPayload) return;
+            lastPayload = payload;
+            window.webkit.messageHandlers.mediaDetected.postMessage({
+                video: videoUrl || '',
+                images: imageUrls
+            });
+        }
+        window.__ofScanMedia = scanMedia;
+
         ensureViewport();
         reportTheme();
-        window.addEventListener('load', reportTheme);
+        scanMedia();
+        window.addEventListener('load', function() {
+            reportTheme();
+            scanMedia();
+        });
+        window.addEventListener('scroll', function() {
+            clearTimeout(window.__ofScrollScanTimer);
+            window.__ofScrollScanTimer = setTimeout(scanMedia, 350);
+        }, { passive: true });
+        document.addEventListener('play', scanMedia, true);
+        document.addEventListener('loadedmetadata', scanMedia, true);
 
         if (typeof MutationObserver !== 'undefined') {
             var themeTimer = null;
-            var scheduleThemeReport = function() {
+            var mediaTimer = null;
+            var scheduleUpdates = function() {
                 clearTimeout(themeTimer);
-                themeTimer = setTimeout(reportTheme, 100);
+                themeTimer = setTimeout(reportTheme, 120);
+                clearTimeout(mediaTimer);
+                mediaTimer = setTimeout(scanMedia, 350);
             };
-            var observer = new MutationObserver(scheduleThemeReport);
+            var observer = new MutationObserver(scheduleUpdates);
             if (document.documentElement) {
                 observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
             }
             if (document.body) {
-                observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+                observer.observe(document.body, { childList: true, subtree: true });
             }
         }
     })();
@@ -129,20 +328,23 @@ struct WebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         weak var webView: WKWebView?
         private weak var model: WebViewModel?
+        private weak var downloadManager: MediaDownloadManager?
         private var observations: [NSKeyValueObservation] = []
         private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
-        init(model: WebViewModel) {
+        init(model: WebViewModel, downloadManager: MediaDownloadManager) {
             self.model = model
+            self.downloadManager = downloadManager
         }
 
         deinit {
             observations.forEach { $0.invalidate() }
         }
 
-        func bind(webView: WKWebView, model: WebViewModel) {
+        func bind(webView: WKWebView, model: WebViewModel, downloadManager: MediaDownloadManager) {
             self.webView = webView
             self.model = model
+            self.downloadManager = downloadManager
             observations.forEach { $0.invalidate() }
 
             observations = [
@@ -184,15 +386,26 @@ struct WebView: UIViewRepresentable {
         @objc func handleRefresh(_ sender: UIRefreshControl) {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Task { @MainActor in
-                model?.loadErrorMessage = nil
+                model?.reload()
             }
-            webView?.reload()
         }
 
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == "mediaDetected", let body = message.body as? [String: Any] {
+                let videoStr = (body["video"] as? String) ?? ""
+                let videoURL = videoStr.isEmpty ? nil : URL(string: videoStr)
+                let rawImages = (body["images"] as? [String]) ?? []
+                let imageURLs = rawImages.compactMap { URL(string: $0) }
+                Task { @MainActor in
+                    model?.detectedVideoURL = videoURL
+                    model?.detectedImageURLs = imageURLs
+                }
+                return
+            }
+
             guard message.name == "themeColor", let rawColor = message.body as? String else {
                 return
             }
@@ -236,6 +449,8 @@ struct WebView: UIViewRepresentable {
             guard webView == self.webView else { return }
             Task { @MainActor in
                 model?.loadErrorMessage = nil
+                model?.detectedVideoURL = nil
+                model?.detectedImageURLs = []
             }
         }
 
@@ -245,6 +460,7 @@ struct WebView: UIViewRepresentable {
             Task { @MainActor in
                 model?.loadErrorMessage = nil
             }
+            webView.evaluateJavaScript("window.__ofScanMedia && window.__ofScanMedia();")
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -255,6 +471,11 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
             handleNavigationError(error, for: webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            let target = webView.url ?? WebViewModel.homeURL
+            webView.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
         }
 
         private func handleNavigationError(_ error: Error, for webView: WKWebView) {
@@ -282,6 +503,14 @@ struct WebView: UIViewRepresentable {
             }
 
             let scheme = targetURL.scheme?.lowercased() ?? ""
+            if scheme == "onlyfans" || scheme == "ofclient" {
+                Task { @MainActor in
+                    model?.openIncomingURL(targetURL)
+                }
+                decisionHandler(.cancel)
+                return
+            }
+
             if scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob" && scheme != "data" {
                 UIApplication.shared.open(targetURL)
                 decisionHandler(.cancel)
