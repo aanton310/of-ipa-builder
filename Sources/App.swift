@@ -225,8 +225,6 @@ struct ContentView: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark)
             }
-
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
